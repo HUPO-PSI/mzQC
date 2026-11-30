@@ -39,6 +39,8 @@
       url: /validator/validation/#offline-validation
     - title: Online Validator
       url: /validator/
+- title: Viewer
+  url: /viewer/
 - title: About
   url: /about/
   submenu:
