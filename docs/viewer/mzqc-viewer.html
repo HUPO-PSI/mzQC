@@ -1,0 +1,1936 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="View mzQC quality control files in the browser: highlighted source and a rendered report.">
+  <meta name="generator" content="pymzqc 1.1.0">
+  <title>mzQC Viewer</title>
+  <style>
+/* mzQC Viewer styles. Colours are tokens so light and dark themes stay in sync. */
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --bg-soft: #f5f6f8;
+  --bg-code: #fbfbfc;
+  --fg: #1d2330;
+  --muted: #5d6675;
+  --border: #dde1e7;
+  --accent: #1f5fbf;
+  --accent-fg: #ffffff;
+  --hover: rgba(31, 95, 191, 0.07);
+  --flash: rgba(255, 196, 0, 0.35);
+
+  /* syntax tokens */
+  --t-key-mzqc: #1f4fa8;
+  --t-key-data: #0e7470;
+  --t-string: #2c7a2c;
+  --t-accession: #a14d00;
+  --t-uri: #2c7a2c;
+  --t-date: #2c7a2c;
+  --t-number: #b3261e;
+  --t-boolean: #7a3fc2;
+  --t-null: #6b7280;
+  --t-punct: #7a8291;
+
+  /* plots */
+  --plot-line: #1f5fbf;
+  --plot-grid: #e8ebf0;
+  --plot-axis: #5d6675;
+
+  /* Heatmap ramps as comma separated stops, read by mzqc-plot.js. Sequential
+     (low -> high) is one blue hue, light to dark; diverging (negative -> 0 ->
+     positive) runs blue -> neutral grey -> red, with the red steps matched in
+     OKLCH lightness to the blue ones so both signs weigh the same. */
+  --heat-seq: #cce3fd, #b6d5f8, #9dc8f7, #84b9f3, #6aabf1, #519ced, #338ced, #257de0, #2370cd, #1b64be, #1757ac, #0f4a96, #0e3d7e;
+  --heat-div: #0e3d7e, #1757ac, #2370cd, #338ced, #6aabf1, #9dc8f7, #cce3fd, #efefef, #fcd6d2, #f4b0aa, #ea8780, #de5955, #be403f, #9d2b2c, #721c1d;
+
+  --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15181e;
+    --bg-soft: #1c2028;
+    --bg-code: #181b22;
+    --fg: #e3e6eb;
+    --muted: #9aa3b2;
+    --border: #2e3440;
+    --accent: #6ea8ff;
+    --accent-fg: #0d1117;
+    --hover: rgba(110, 168, 255, 0.09);
+    --flash: rgba(255, 196, 0, 0.25);
+
+    --t-key-mzqc: #82b1ff;
+    --t-key-data: #5fd4c8;
+    --t-string: #9ed58c;
+    --t-accession: #f5b453;
+    --t-uri: #9ed58c;
+    --t-date: #9ed58c;
+    --t-number: #ff8f85;
+    --t-boolean: #c8a6ff;
+    --t-null: #8b93a1;
+    --t-punct: #7f8898;
+
+    --plot-line: #6ea8ff;
+    --plot-grid: #262b35;
+    --plot-axis: #9aa3b2;
+
+    /* On a dark surface, more is lighter. The diverging arms are interpolated
+       in OKLab from the grey centre, so colour grows as evenly away from 0 as
+       in the light ramp (the dark blue steps would jump to full colour at once). */
+    --heat-seq: #0e3d7e, #0f4a96, #1757ac, #1b64be, #2370cd, #257de0, #338ced, #519ced, #6aabf1, #84b9f3, #9dc8f7, #b6d5f8, #cce3fd;
+    --heat-div: #6aabf1, #5e8dbf, #526f90, #465362, #383838, #624c49, #8d5f5b, #bb736d, #ea8780;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.45 var(--sans);
+  display: flex;
+  flex-direction: column;
+}
+a { color: var(--accent); }
+code { font-family: var(--mono); font-size: 0.92em; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+[hidden] { display: none !important; }
+
+/* ---------- top bar ---------- */
+.topbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-soft);
+}
+.topbar h1 { font-size: 16px; margin: 0 8px 0 0; font-weight: 650; }
+.spacer { flex: 1; }
+.file-name { font-family: var(--mono); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.toolbar { display: flex; gap: 6px; flex-wrap: wrap; }
+.btn {
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+}
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.btn[aria-pressed="false"] { color: var(--muted); }
+/* A disabled panel toggle is the last shown panel: it keeps its "on" look. */
+.btn:disabled { cursor: default; border-color: var(--border); }
+label.btn input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+label.btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.link-btn {
+  font: inherit;
+  font-size: 12px;
+  background: none;
+  border: 0;
+  padding: 2px 4px;
+  color: var(--accent);
+  cursor: pointer;
+}
+.link-btn:hover { text-decoration: underline; }
+
+/* ---------- layout ---------- */
+body:not(.has-doc) .doc-only { display: none !important; }
+.layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.panel { min-height: 0; overflow: auto; }
+.source-panel { background: var(--bg-code); }
+
+.tabs { display: flex; gap: 0; border-bottom: 1px solid var(--border); padding: 0 16px; }
+.tabs button {
+  font: inherit;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 8px 14px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+.wide-only { display: none; }
+.splitter { display: none; }
+
+/* narrow: one panel at a time, chosen by the tabs */
+.layout[data-tab="source"] .report-panel { display: none; }
+.layout[data-tab="report"] .source-panel { display: none; }
+
+/* wide: source and report side by side, like a markdown preview. The splitter
+   sets --source-fr/--report-fr (they always sum to 100, as flex factors that sum
+   to less than 1 would leave part of the row empty). */
+@media (min-width: 1100px) {
+  .tabs { display: none; }
+  .wide-only { display: inline-block; }
+  body.has-doc .layout {
+    grid-template-columns: minmax(0, var(--source-fr, 1fr)) auto minmax(0, var(--report-fr, 1fr));
+  }
+  body.has-doc .layout.no-report,
+  body.has-doc .layout.no-source { grid-template-columns: minmax(0, 1fr); }
+  .layout[data-tab] .source-panel,
+  .layout[data-tab] .report-panel { display: block; }
+  .layout.no-report .report-panel,
+  .layout.no-source .source-panel { display: none !important; }
+  .splitter { display: block; }
+  .layout.no-report .splitter,
+  .layout.no-source .splitter { display: none !important; }
+}
+.splitter {
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+  background: linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat;
+}
+.splitter:hover,
+.splitter:focus-visible,
+body.resizing .splitter { background-image: linear-gradient(var(--accent), var(--accent)); background-size: 3px 100%; }
+.splitter:focus-visible { outline: none; }
+body.resizing { cursor: col-resize; user-select: none; }
+
+.empty-state { padding: 48px 16px; max-width: 640px; margin: 0 auto; text-align: center; }
+.empty-state .lead { font-size: 18px; margin-bottom: 8px; }
+
+.messages:empty { display: none; }
+.messages { padding: 8px 16px 0; display: grid; gap: 6px; }
+.msg { border-radius: 6px; padding: 8px 12px; border: 1px solid var(--border); font-size: 13px; }
+.msg pre { margin: 8px 0 0; font: 12px/1.4 var(--mono); overflow-x: auto; }
+.msg-error { border-color: #d64545; background: rgba(214, 69, 69, 0.08); }
+.msg-warn { border-color: #d39b1b; background: rgba(211, 155, 27, 0.08); }
+
+/* ---------- source view ---------- */
+.code {
+  font: 13px/1.55 var(--mono);
+  white-space: pre;
+  padding: 12px 16px 24px 28px;
+  min-width: max-content;
+  tab-size: 4;
+}
+.ln { min-height: 1.55em; }
+details.fold > summary { list-style: none; cursor: pointer; position: relative; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::before {
+  content: "▾";
+  position: absolute;
+  left: calc(var(--d) * 4ch - 1.8ch);
+  width: 1.6ch;
+  text-align: center;
+  color: var(--t-punct);
+  font-size: 11px;
+}
+details.fold:not([open]) > summary::before { content: "▸"; }
+details.fold > summary:hover::before { color: var(--accent); }
+details.fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+details.fold:has(> summary:hover) { background: var(--hover); }
+.fold-hint { display: none; }
+details.fold:not([open]) > summary .fold-hint { display: inline; }
+.fold-count { color: var(--muted); font-family: var(--sans); font-size: 11px; background: var(--bg-soft); border: 1px solid var(--border); border-radius: 8px; padding: 0 6px; margin: 0 2px; }
+.flash { animation: flash 1.6s ease-out; }
+@keyframes flash { from { background: var(--flash); } to { background: transparent; } }
+/* Source lines of the plot point or heatmap cell last clicked in the report */
+.picked { background: var(--flash); }
+
+.t-key-mzqc { color: var(--t-key-mzqc); font-weight: 600; }
+.t-key-data { color: var(--t-key-data); }
+.t-string { color: var(--t-string); }
+.t-accession { color: var(--t-accession); }
+.t-uri { color: var(--t-uri); text-decoration: underline dotted; text-underline-offset: 2px; }
+.t-date { color: var(--t-date); font-style: italic; }
+.t-number { color: var(--t-number); }
+.t-boolean { color: var(--t-boolean); font-weight: 600; }
+.t-null { color: var(--t-null); font-style: italic; }
+.t-punct { color: var(--t-punct); }
+
+/* ---------- report ---------- */
+.report { padding: 16px 20px 40px; max-width: 980px; }
+/* The file title is the largest text in the report (larger than .big-num values). */
+.report-head h2 { margin: 0 0 4px; font-size: 26px; line-height: 1.25; overflow-wrap: anywhere; }
+.report-head .description { margin: 4px 0 12px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; margin: 0 0 12px; font-size: 13px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.cvs ul, .software { margin: 4px 0 12px; padding-left: 18px; font-size: 13px; }
+.toc { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin: 8px 0; font-size: 13px; }
+
+.quality { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 20px; }
+.quality-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.quality-head h3 { margin: 0; font-size: 18px; overflow-wrap: anywhere; }
+.badge { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; padding: 1px 7px; border-radius: 9px; border: 1px solid currentColor; }
+.badge-run { color: var(--accent); }
+.badge-set { color: var(--t-boolean); }
+.file-title { font-weight: 600; overflow-wrap: anywhere; }
+.software-wrap { margin-top: 8px; }
+
+.metric { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.metric-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.metric-head h4 { margin: 0; font-size: 15px; }
+.source-link { margin-left: auto; font-family: var(--mono); }
+.chip {
+  font: 11px var(--mono);
+  color: var(--t-accession);
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 0 7px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.chip:hover { border-color: var(--t-accession); }
+.description { margin: 4px 0 8px; font-size: 13px; }
+.metric-value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.big-num { font: 600 22px/1.2 var(--mono); font-variant-numeric: tabular-nums; }
+.big-text { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.range-dash { color: var(--muted); }
+.unit { color: var(--muted); font-size: 13px; }
+.value-chip { font-family: var(--mono); background: var(--bg-soft); border: 1px solid var(--border); border-radius: 4px; padding: 0 6px; }
+.caption { color: var(--muted); font-size: 12px; margin: 6px 0; display: flex; gap: 8px; }
+
+.table-wrap { overflow-x: auto; max-width: 100%; }
+table.data { border-collapse: collapse; font-size: 12.5px; margin: 6px 0; }
+table.data th, table.data td { border-bottom: 1px solid var(--border); padding: 3px 10px; text-align: left; vertical-align: top; }
+table.data th { font-weight: 600; background: var(--bg-soft); position: sticky; top: 0; }
+table.data .num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+table.files { width: 100%; margin-top: 10px; }
+details.table-fold > summary { cursor: pointer; color: var(--muted); font-size: 12px; margin: 6px 0; }
+.record { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; font-size: 13px; }
+.record dt { color: var(--t-key-data); font-family: var(--mono); }
+.record dd { margin: 0; font-family: var(--mono); }
+.json-block { font: 12px/1.45 var(--mono); background: var(--bg-code); padding: 8px; border-radius: 6px; overflow: auto; max-height: 320px; }
+
+/* plots */
+.plot-block { margin: 8px 0; }
+.plot-controls { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); }
+.plot-controls select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; }
+.plot-area svg { width: 100%; max-width: 760px; height: auto; display: block; }
+.plot { font: 11px var(--sans); }
+.plot-grid line { stroke: var(--plot-grid); }
+.plot-axis text { fill: var(--plot-axis); }
+.plot-axis .plot-label { fill: var(--fg); font-size: 12px; }
+.plot-baseline { stroke: var(--plot-axis); }
+.plot-line { fill: none; stroke: var(--plot-line); stroke-width: 1.6; stroke-linejoin: round; }
+.plot-dots { stroke: var(--plot-line); stroke-width: 5; stroke-linecap: round; opacity: 0.75; }
+.plot-marker { fill: var(--bg); stroke: var(--plot-line); stroke-width: 2; pointer-events: none; }
+.plot-overlay { fill: transparent; cursor: crosshair; }
+.plot-tip { pointer-events: none; }
+.plot-tip rect { fill: var(--fg); opacity: 0.9; }
+.plot-tip text { fill: var(--bg); font: 11px var(--mono); }
+.plot-empty { fill: var(--muted); }
+
+/* heatmaps: one canvas pixel per cell, scaled up without smoothing */
+.heatmap { margin: 8px 0; }
+.heatmap-frame { position: relative; width: 100%; background: var(--bg); box-shadow: 0 0 0 1px var(--border); }
+.heatmap-frame canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; cursor: crosshair; }
+.heatmap-frame canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.heatmap-cursor {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 1.5px var(--fg), 0 0 0 3px var(--bg);
+  pointer-events: none;
+}
+.heatmap-tip {
+  position: fixed;
+  z-index: 10;
+  pointer-events: none;
+  background: var(--fg);
+  color: var(--bg);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font: 11px/1.4 var(--mono);
+  white-space: nowrap;
+}
+.heatmap-tip strong { font-size: 12px; }
+.heatmap-where { opacity: 0.75; }
+.heat-legend { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 20px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+.heat-scale { width: min(100%, 300px); }
+.heat-bar { height: 10px; border-radius: 2px; }
+.heat-ticks { position: relative; height: 17px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.heat-ticks span { position: absolute; top: 2px; white-space: nowrap; }
+.heat-label { color: var(--fg); }
+.heat-notes { display: grid; gap: 4px; max-width: 360px; }
+.heat-swatch { display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; background: var(--bg); box-shadow: 0 0 0 1px var(--muted); }
+
+/* drag and drop */
+.drop-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(31, 95, 191, 0.12);
+  border: 3px dashed var(--accent);
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  pointer-events: none;
+}
+body.dragging .drop-overlay { display: flex; }
+
+@media (max-width: 600px) {
+  .topbar h1 { font-size: 15px; }
+  .code { font-size: 12px; }
+  .report { padding: 12px 16px 32px; }
+}
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <h1>mzQC Viewer</h1>
+    <label class="btn primary">
+      Open file
+      <input type="file" id="file-input" accept=".mzqc,.mzQC,.json,application/json">
+    </label>
+    <span id="file-name" class="file-name"></span>
+    <span class="spacer"></span>
+    <div class="toolbar doc-only">
+      <button type="button" class="btn" id="expand-all">Expand all</button>
+      <button type="button" class="btn" id="collapse-all">Collapse all</button>
+      <button type="button" class="btn" id="download" title="Save the file as shown: 4-space indentation, empty optional elements removed">Download</button>
+      <button type="button" class="btn wide-only" id="toggle-source" aria-pressed="true" title="Show or hide the Source panel">Source</button>
+      <button type="button" class="btn wide-only" id="toggle-report" aria-pressed="true" title="Show or hide the Report-Style panel">Report-Style</button>
+    </div>
+  </header>
+
+  <nav class="tabs doc-only" id="tabs" role="tablist" aria-label="Panels">
+    <button type="button" role="tab" data-tab="source">Source</button>
+    <button type="button" role="tab" data-tab="report">Report-Style</button>
+  </nav>
+
+  <div id="messages" class="messages" aria-live="polite"></div>
+
+  <main id="main" class="layout">
+    <div id="empty-state" class="empty-state">
+      <p class="lead">Open an mzQC file or drop it anywhere on this page.</p>
+      <p class="muted">The file is read by your browser only; nothing is uploaded.
+        To open a file from the web, add <code>?url=&lt;address of the file&gt;</code> to this page's address.</p>
+    </div>
+    <section id="source-panel" class="panel source-panel doc-only" aria-label="mzQC source">
+      <div id="source" class="code" hidden></div>
+    </section>
+    <div id="splitter" class="splitter doc-only" role="separator" tabindex="0" aria-orientation="vertical"
+         aria-controls="source-panel report-panel" aria-label="Width of the Source panel"
+         aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"
+         title="Drag to resize the panels; double-click to reset"></div>
+    <section id="report-panel" class="panel report-panel doc-only" aria-label="Report">
+      <div id="report" class="report"></div>
+    </section>
+  </main>
+
+  <div class="drop-overlay" aria-hidden="true"><span>Drop the mzQC file to open it</span></div>
+
+  <script>
+/*
+ * mzqc-core.js — DOM-free logic of the mzQC viewer.
+ *
+ * - parse():          JSON parser that keeps the source text of numbers, so the
+ *                     viewer shows values exactly as written in the file.
+ * - readability2():   drops the empty optional elements that pymzqc's
+ *                     `to_json(..., readability=2)` removes.
+ * - serialize():      4-space indented text, the layout of readability=2.
+ * - buildReport():    turns the parsed document into a report model
+ *                     (runs/sets, metrics, value shapes for tables and plots).
+ * - heatScale():      colour range of a matrix shown as a heatmap.
+ *
+ * Loaded as a classic script (exposes `MzqcCore`) so the viewer also works
+ * when index.html is opened straight from disk.
+ */
+(function (root, factory) {
+  'use strict';
+  const api = factory();
+  if (typeof module === 'object' && module.exports) {
+    module.exports = api;
+  } else {
+    root.MzqcCore = api;
+  }
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  /* ------------------------------------------------------------------ */
+  /* Parsing                                                            */
+  /* ------------------------------------------------------------------ */
+
+  class ParseError extends Error {
+    constructor(message, offset, line, column) {
+      super(`${message} (line ${line}, column ${column})`);
+      this.name = 'ParseError';
+      this.offset = offset;
+      this.line = line;
+      this.column = column;
+    }
+  }
+
+  const STRING_RE = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;
+  const NUMBER_RE = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+  // Python's json module writes these for float('nan') / float('inf'); pandas
+  // backed metrics can contain them, so accept them and flag a warning.
+  const NON_STANDARD_NUMBERS = [['-Infinity', -Infinity], ['Infinity', Infinity], ['NaN', NaN]];
+
+  /**
+   * Parse JSON text into a node tree.
+   * Nodes: {kind:'object', entries:[{key, value}]}, {kind:'array', items:[]},
+   *        {kind:'string', value}, {kind:'number', raw, value},
+   *        {kind:'boolean', value}, {kind:'null', value:null}
+   * @returns {{root: object, warnings: string[]}}
+   */
+  function parse(text) {
+    let i = 0;
+    const n = text.length;
+    const warnings = [];
+    if (text.charCodeAt(0) === 0xfeff) i = 1; // byte order mark
+
+    function position(at) {
+      let line = 1;
+      let lineStart = 0;
+      for (let k = 0; k < at && k < n; k++) {
+        if (text.charCodeAt(k) === 10) {
+          line++;
+          lineStart = k + 1;
+        }
+      }
+      return { line, column: at - lineStart + 1 };
+    }
+
+    function fail(message, at = i) {
+      const { line, column } = position(at);
+      throw new ParseError(message, at, line, column);
+    }
+
+    function skipWhitespace() {
+      while (i < n) {
+        const c = text.charCodeAt(i);
+        if (c === 32 || c === 9 || c === 10 || c === 13) i++;
+        else break;
+      }
+    }
+
+    function readString() {
+      STRING_RE.lastIndex = i;
+      const m = STRING_RE.exec(text);
+      if (!m) fail('Invalid string');
+      i += m[0].length;
+      return JSON.parse(m[0]);
+    }
+
+    function readValue() {
+      skipWhitespace();
+      if (i >= n) fail('Unexpected end of input');
+      const c = text[i];
+      if (c === '{') return readObject();
+      if (c === '[') return readArray();
+      if (c === '"') return { kind: 'string', value: readString() };
+      if (text.startsWith('true', i)) { i += 4; return { kind: 'boolean', value: true }; }
+      if (text.startsWith('false', i)) { i += 5; return { kind: 'boolean', value: false }; }
+      if (text.startsWith('null', i)) { i += 4; return { kind: 'null', value: null }; }
+      for (const [word, value] of NON_STANDARD_NUMBERS) {
+        if (text.startsWith(word, i)) {
+          const { line } = position(i);
+          warnings.push(`Non-standard JSON number ${word} on line ${line}`);
+          i += word.length;
+          return { kind: 'number', raw: word, value };
+        }
+      }
+      if (c === '-' || (c >= '0' && c <= '9')) {
+        NUMBER_RE.lastIndex = i;
+        const m = NUMBER_RE.exec(text);
+        if (!m) fail('Invalid number');
+        i += m[0].length;
+        return { kind: 'number', raw: m[0], value: Number(m[0]) };
+      }
+      return fail(`Unexpected character '${c}'`);
+    }
+
+    function readObject() {
+      const start = i;
+      i++; // {
+      const entries = [];
+      const seen = new Set();
+      skipWhitespace();
+      if (text[i] === '}') { i++; return { kind: 'object', entries }; }
+      for (;;) {
+        skipWhitespace();
+        if (text[i] !== '"') fail('Expected a property name in double quotes');
+        const keyAt = i;
+        const key = readString();
+        if (seen.has(key)) {
+          warnings.push(`Duplicate key "${key}" on line ${position(keyAt).line}`);
+        }
+        seen.add(key);
+        skipWhitespace();
+        if (text[i] !== ':') fail("Expected ':' after property name");
+        i++;
+        entries.push({ key, value: readValue() });
+        skipWhitespace();
+        if (text[i] === ',') { i++; continue; }
+        if (text[i] === '}') { i++; return { kind: 'object', entries }; }
+        if (i >= n) fail(`Unclosed object starting on line ${position(start).line}`);
+        fail("Expected ',' or '}' in object");
+      }
+    }
+
+    function readArray() {
+      const start = i;
+      i++; // [
+      const items = [];
+      skipWhitespace();
+      if (text[i] === ']') { i++; return { kind: 'array', items }; }
+      for (;;) {
+        items.push(readValue());
+        skipWhitespace();
+        if (text[i] === ',') { i++; continue; }
+        if (text[i] === ']') { i++; return { kind: 'array', items }; }
+        if (i >= n) fail(`Unclosed array starting on line ${position(start).line}`);
+        fail("Expected ',' or ']' in array");
+      }
+    }
+
+    const rootNode = readValue();
+    skipWhitespace();
+    if (i < n) fail('Unexpected content after the JSON document');
+    return { root: rootNode, warnings };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* readability=2 transform and serialisation                          */
+  /* ------------------------------------------------------------------ */
+
+  // The optional elements pymzqc drops when they are empty (see the regular
+  // expressions at the end of JsonSerialisable.to_json in mzqc/MZQCFile.py).
+  const DROP_IF_EMPTY_ARRAY = new Set(['setQualities', 'runQualities', 'cvParameters', 'fileProperties']);
+  const DROP_IF_EMPTY_STRING = new Set(['contactName', 'contactAddress', 'description']);
+
+  /** Return a copy of the tree without empty optional elements. */
+  function readability2(node) {
+    if (node.kind === 'object') {
+      const entries = [];
+      for (const { key, value } of node.entries) {
+        if (DROP_IF_EMPTY_ARRAY.has(key) && value.kind === 'array' && value.items.length === 0) continue;
+        if (DROP_IF_EMPTY_STRING.has(key) && value.kind === 'string' && value.value === '') continue;
+        entries.push({ key, value: readability2(value) });
+      }
+      return { kind: 'object', entries };
+    }
+    if (node.kind === 'array') {
+      return { kind: 'array', items: node.items.map(readability2) };
+    }
+    return node;
+  }
+
+  /** Text of a scalar node as it appears in the serialised document. */
+  function scalarText(node) {
+    switch (node.kind) {
+      case 'string': return JSON.stringify(node.value);
+      case 'number': return node.raw;
+      case 'boolean': return node.value ? 'true' : 'false';
+      default: return 'null';
+    }
+  }
+
+  /** Serialise with Python json.dumps(indent=4) layout. */
+  function serialize(node, indent = 4) {
+    const out = [];
+    const pad = (depth) => ' '.repeat(depth * indent);
+    function write(value, depth) {
+      if (value.kind === 'object') {
+        if (value.entries.length === 0) { out.push('{}'); return; }
+        out.push('{\n');
+        value.entries.forEach(({ key, value: child }, k) => {
+          out.push(pad(depth + 1), JSON.stringify(key), ': ');
+          write(child, depth + 1);
+          out.push(k < value.entries.length - 1 ? ',\n' : '\n');
+        });
+        out.push(pad(depth), '}');
+      } else if (value.kind === 'array') {
+        if (value.items.length === 0) { out.push('[]'); return; }
+        out.push('[\n');
+        value.items.forEach((child, k) => {
+          out.push(pad(depth + 1));
+          write(child, depth + 1);
+          out.push(k < value.items.length - 1 ? ',\n' : '\n');
+        });
+        out.push(pad(depth), ']');
+      } else {
+        out.push(scalarText(value));
+      }
+    }
+    write(node, 0);
+    return out.join('');
+  }
+
+  /** Convert a node tree to plain JavaScript values. */
+  function toPlain(node) {
+    if (node.kind === 'object') {
+      const obj = {};
+      for (const { key, value } of node.entries) obj[key] = toPlain(value);
+      return obj;
+    }
+    if (node.kind === 'array') return node.items.map(toPlain);
+    return node.value;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Highlighting classes                                               */
+  /* ------------------------------------------------------------------ */
+
+  // Property names defined by the mzQC schema (v1.0.0).
+  const MZQC_KEYS = new Set([
+    'mzQC', 'version', 'creationDate', 'contactName', 'contactAddress', 'description',
+    'runQualities', 'setQualities', 'controlledVocabularies',
+    'metadata', 'qualityMetrics', 'label', 'inputFiles', 'analysisSoftware', 'cvParameters',
+    'location', 'name', 'fileFormat', 'fileProperties',
+    'accession', 'value', 'unit', 'uri',
+  ]);
+
+  const ACCESSION_RE = /^[A-Za-z][A-Za-z0-9_]*:[A-Za-z0-9_.-]+$/;
+  const URI_KEYS = new Set(['uri', 'location']);
+
+  /**
+   * Classify a property name. Keys below a metric `value` are data (e.g. table
+   * column names), not schema elements, even if they share a name.
+   */
+  function keyClass(key, insideValue) {
+    return !insideValue && MZQC_KEYS.has(key) ? 'key-mzqc' : 'key-data';
+  }
+
+  /** Classify a scalar for colouring. `key` is the owning property, if any. */
+  function valueClass(node, key) {
+    switch (node.kind) {
+      case 'string':
+        if (key === 'accession' && ACCESSION_RE.test(node.value)) return 'accession';
+        if (URI_KEYS.has(key)) return 'uri';
+        if (key === 'creationDate') return 'date';
+        return 'string';
+      case 'number': return 'number';
+      case 'boolean': return 'boolean';
+      default: return 'null';
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Report model                                                       */
+  /* ------------------------------------------------------------------ */
+
+  const isScalar = (v) => v === null || ['string', 'number', 'boolean'].includes(typeof v);
+  const isNumeric = (v) => typeof v === 'number';
+
+  /**
+   * Describe the shape of a metric value so the report can pick a render.
+   * Types: empty | scalar | range | vector | matrix | table | record | json
+   */
+  function describeValue(v) {
+    if (v === undefined || v === null) return { type: 'empty' };
+    if (isScalar(v)) return { type: 'scalar' };
+    if (Array.isArray(v)) {
+      if (v.length === 0) return { type: 'empty' };
+      if (v.every(isScalar)) {
+        const numeric = v.every(isNumeric);
+        if (numeric && v.length === 2) return { type: 'range', numeric };
+        return { type: 'vector', numeric, plottable: numeric && v.length > 2 };
+      }
+      if (v.every((row) => Array.isArray(row) && row.every(isScalar))) {
+        // numeric: can be drawn as a heatmap (null cells have no value)
+        const numeric = v.some((row) => row.some(isNumeric)) && v.every((row) => row.every((x) => isNumeric(x) || x === null));
+        return { type: 'matrix', rows: v.length, cols: Math.max(...v.map((r) => r.length)), numeric };
+      }
+      return { type: 'json' };
+    }
+    const keys = Object.keys(v);
+    if (keys.length === 0) return { type: 'empty' };
+    if (keys.every((k) => Array.isArray(v[k]) && v[k].every(isScalar))) {
+      const columns = keys.map((name) => {
+        const values = v[name];
+        return {
+          name,
+          length: values.length,
+          numeric: values.length > 0 && values.every((x) => isNumeric(x) || x === null),
+          monotonic: isMonotonic(values),
+          distinct: new Set(values).size,
+        };
+      });
+      const rows = Math.max(...columns.map((c) => c.length));
+      const equalLengths = columns.every((c) => c.length === rows);
+      const numericColumns = columns.filter((c) => c.numeric && c.length === rows);
+      const plottable = equalLengths && rows > 1 && numericColumns.length >= 2;
+      let plot = null;
+      if (plottable) {
+        // Prefer a monotonic column as x (e.g. retention time); then a line
+        // plot reads naturally, otherwise fall back to a scatter plot.
+        // As y prefer the column with the most distinct values (e.g. intensity
+        // over a charge state column).
+        const x = numericColumns.find((c) => c.monotonic) || numericColumns[0];
+        const y = numericColumns.filter((c) => c !== x)
+          .reduce((best, c) => (c.distinct > best.distinct ? c : best));
+        plot = { x: x.name, y: y.name, mode: x.monotonic ? 'line' : 'scatter' };
+      }
+      return { type: 'table', columns, rows, equalLengths, plottable, plot };
+    }
+    if (keys.every((k) => isScalar(v[k]))) return { type: 'record' };
+    return { type: 'json' };
+  }
+
+  function isMonotonic(values) {
+    if (values.length < 2 || !values.every(isNumeric)) return false;
+    let up = true;
+    let down = true;
+    for (let k = 1; k < values.length; k++) {
+      if (values[k] < values[k - 1]) up = false;
+      if (values[k] > values[k - 1]) down = false;
+    }
+    return up || down;
+  }
+
+  /**
+   * Colour range of a numeric matrix shown as a heatmap.
+   *
+   * With `robust`, the range spans the 1st to 99th percentile (nearest rank, so
+   * matrices with fewer than 100 values keep their full range): a few outlier
+   * cells, such as an edge pixel of an image, would otherwise squeeze all
+   * other cells into a few colours. A range on both sides of 0 is made
+   * symmetric for a diverging scale with 0 at its centre.
+   * @returns {{lo, hi, min, max, diverging, clipped, values, missing}} `clipped`:
+   *   some cells lie outside [lo, hi]; `values`/`missing`: cells with/without a
+   *   finite number (rows shorter than the longest row count as missing).
+   */
+  function heatScale(matrix, robust = true) {
+    const cols = Math.max(0, ...matrix.map((r) => r.length));
+    const sorted = new Float64Array(matrix.reduce((n, r) => n + r.length, 0));
+    let n = 0;
+    for (const row of matrix) {
+      for (const x of row) if (Number.isFinite(x)) sorted[n++] = x;
+    }
+    const values = sorted.subarray(0, n).sort();
+    const missing = matrix.length * cols - n;
+    if (n === 0) return { lo: 0, hi: 0, min: NaN, max: NaN, diverging: false, clipped: false, values: 0, missing };
+    const rank = (q) => values[Math.min(n - 1, Math.max(0, Math.ceil(q * n) - 1))];
+    const min = values[0];
+    const max = values[n - 1];
+    let lo = robust ? rank(0.01) : min;
+    let hi = robust ? rank(0.99) : max;
+    const diverging = lo < 0 && hi > 0;
+    if (diverging) {
+      hi = Math.max(-lo, hi);
+      lo = -hi;
+    }
+    return { lo, hi, min, max, diverging, clipped: min < lo || max > hi, values: n, missing };
+  }
+
+  /** Human readable unit text; units may be one CV term or a list of terms. */
+  function unitText(unit) {
+    if (!unit) return '';
+    const terms = Array.isArray(unit) ? unit : [unit];
+    return terms.map((t) => (t && (t.name || t.accession)) || '').filter(Boolean).join(', ');
+  }
+
+  /**
+   * Build the report model from the plain document. Paths are JSON-pointer
+   * style ("/mzQC/runQualities/0/qualityMetrics/2") and match the source view.
+   */
+  function buildReport(doc) {
+    const warnings = [];
+    let mzqc = doc;
+    let base = '';
+    if (doc && typeof doc === 'object' && !Array.isArray(doc) && 'mzQC' in doc) {
+      mzqc = doc.mzQC;
+      base = '/mzQC';
+    } else {
+      warnings.push('No top level "mzQC" element; showing the document as is.');
+    }
+    if (!mzqc || typeof mzqc !== 'object' || Array.isArray(mzqc)) {
+      return { ok: false, warnings: warnings.concat('The document is not an mzQC object.') };
+    }
+
+    const qualities = [];
+    for (const [listKey, kind] of [['runQualities', 'run'], ['setQualities', 'set']]) {
+      const list = Array.isArray(mzqc[listKey]) ? mzqc[listKey] : [];
+      list.forEach((q, index) => {
+        const path = `${base}/${listKey}/${index}`;
+        const metadata = (q && q.metadata) || {};
+        const metrics = (Array.isArray(q && q.qualityMetrics) ? q.qualityMetrics : []).map((m, k) => ({
+          path: `${path}/qualityMetrics/${k}`,
+          accession: m.accession || '',
+          name: m.name || m.accession || `metric ${k + 1}`,
+          description: m.description || '',
+          unit: unitText(m.unit),
+          value: m.value,
+          shape: describeValue(m.value),
+        }));
+        qualities.push({
+          kind,
+          index,
+          path,
+          label: metadata.label || `${kind} ${index + 1}`,
+          inputFiles: Array.isArray(metadata.inputFiles) ? metadata.inputFiles : [],
+          analysisSoftware: Array.isArray(metadata.analysisSoftware) ? metadata.analysisSoftware : [],
+          cvParameters: Array.isArray(metadata.cvParameters) ? metadata.cvParameters : [],
+          metrics,
+        });
+      });
+    }
+    if (qualities.length === 0) warnings.push('The file contains no runQualities or setQualities.');
+
+    return {
+      ok: true,
+      warnings,
+      meta: {
+        version: mzqc.version,
+        creationDate: mzqc.creationDate,
+        contactName: mzqc.contactName,
+        contactAddress: mzqc.contactAddress,
+        description: mzqc.description,
+      },
+      controlledVocabularies: Array.isArray(mzqc.controlledVocabularies) ? mzqc.controlledVocabularies : [],
+      qualities,
+      metricCount: qualities.reduce((sum, q) => sum + q.metrics.length, 0),
+    };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Formatting helpers shared with the view                            */
+  /* ------------------------------------------------------------------ */
+
+  /** Compact number text: integers as is, floats to 6 significant digits. */
+  function formatNumber(v) {
+    if (typeof v !== 'number') return String(v);
+    if (!Number.isFinite(v)) return String(v);
+    if (Number.isInteger(v)) return String(v);
+    const abs = Math.abs(v);
+    if (abs !== 0 && (abs < 1e-4 || abs >= 1e9)) return v.toExponential(4);
+    return String(Number(v.toPrecision(6)));
+  }
+
+  /** Short axis tick text: exponent notation for very large/small values. */
+  function formatTick(v) {
+    const abs = Math.abs(v);
+    if (abs !== 0 && (abs >= 1e5 || abs < 1e-3)) {
+      const [mant, exp] = v.toExponential().split('e');
+      return `${Number(Number(mant).toPrecision(3))}e${Number(exp)}`;
+    }
+    return formatNumber(v);
+  }
+
+  /** Axis ticks at 1/2/5 x 10^k steps covering [min, max]. */
+  function niceTicks(min, max, target = 5) {
+    if (!Number.isFinite(min) || !Number.isFinite(max)) return [];
+    if (min === max) {
+      const d = min === 0 ? 1 : Math.abs(min) * 0.1;
+      min -= d;
+      max += d;
+    }
+    const raw = (max - min) / Math.max(1, target);
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const norm = raw / mag;
+    const step = (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
+    const first = Math.ceil(min / step - 1e-9) * step;
+    const ticks = [];
+    for (let t = first; t <= max + step * 1e-9; t += step) {
+      // round away floating point noise such as 0.30000000000000004
+      ticks.push(Number(t.toPrecision(12)));
+    }
+    return ticks;
+  }
+
+  return {
+    ParseError,
+    parse,
+    readability2,
+    serialize,
+    toPlain,
+    keyClass,
+    valueClass,
+    describeValue,
+    heatScale,
+    unitText,
+    buildReport,
+    formatNumber,
+    formatTick,
+    niceTicks,
+    MZQC_KEYS,
+  };
+});
+</script>
+  <script>
+/*
+ * mzqc-plot.js — small dependency-free plots for the report: SVG line/scatter
+ * plots and canvas heatmaps for matrices. Requires mzqc-core.js (tick and
+ * number formatting). Exposes `MzqcPlot`.
+ */
+(function (root) {
+  'use strict';
+  const NS = 'http://www.w3.org/2000/svg';
+  const Core = root.MzqcCore;
+
+  function el(name, attrs, parent) {
+    const node = document.createElementNS(NS, name);
+    for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+    if (parent) parent.appendChild(node);
+    return node;
+  }
+
+  /**
+   * Draw a plot into `container` (replacing its content).
+   * @param {HTMLElement} container
+   * @param {{x: number[], y: number[], xLabel: string, yLabel: string,
+   *          mode: 'line'|'scatter', width?: number, height?: number,
+   *          onPick?: function(number)}} spec  `onPick` gets the index (into x and y)
+   *          of the point nearest to a click
+   * @returns {SVGSVGElement}
+   */
+  function render(container, spec) {
+    const width = spec.width || 640;
+    const height = spec.height || 280;
+    const m = { top: 12, right: 16, bottom: 44, left: 64 };
+    const pw = width - m.left - m.right;
+    const ph = height - m.top - m.bottom;
+
+    const points = []; // [x, y, index into spec.x and spec.y]
+    for (let k = 0; k < Math.min(spec.x.length, spec.y.length); k++) {
+      const px = spec.x[k];
+      const py = spec.y[k];
+      if (Number.isFinite(px) && Number.isFinite(py)) points.push([px, py, k]);
+    }
+
+    container.textContent = '';
+    const svg = el('svg', {
+      class: 'plot',
+      viewBox: `0 0 ${width} ${height}`,
+      role: 'img',
+      'aria-label': `${spec.mode} plot of ${spec.yLabel} against ${spec.xLabel}, ${points.length} points`,
+    }, container);
+
+    if (points.length === 0) {
+      el('text', { x: width / 2, y: height / 2, class: 'plot-empty', 'text-anchor': 'middle' }, svg)
+        .textContent = 'No finite values to plot';
+      return svg;
+    }
+
+    let [xmin, xmax, ymin, ymax] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (const [px, py] of points) {
+      if (px < xmin) xmin = px;
+      if (px > xmax) xmax = px;
+      if (py < ymin) ymin = py;
+      if (py > ymax) ymax = py;
+    }
+    const xticks = Core.niceTicks(xmin, xmax, 6);
+    const yticks = Core.niceTicks(ymin, ymax, 5);
+    const x0 = Math.min(xmin, xticks[0]);
+    const x1 = Math.max(xmax, xticks[xticks.length - 1]);
+    const y0 = Math.min(ymin, yticks[0]);
+    const y1 = Math.max(ymax, yticks[yticks.length - 1]);
+    const sx = (v) => m.left + (x1 === x0 ? pw / 2 : ((v - x0) / (x1 - x0)) * pw);
+    const sy = (v) => m.top + ph - (y1 === y0 ? ph / 2 : ((v - y0) / (y1 - y0)) * ph);
+
+    const grid = el('g', { class: 'plot-grid' }, svg);
+    const axes = el('g', { class: 'plot-axis' }, svg);
+    for (const t of yticks) {
+      const y = sy(t);
+      el('line', { x1: m.left, x2: m.left + pw, y1: y, y2: y }, grid);
+      el('text', { x: m.left - 6, y: y + 4, 'text-anchor': 'end' }, axes).textContent = Core.formatTick(t);
+    }
+    for (const t of xticks) {
+      const x = sx(t);
+      el('line', { x1: x, x2: x, y1: m.top, y2: m.top + ph }, grid);
+      el('text', { x, y: m.top + ph + 16, 'text-anchor': 'middle' }, axes).textContent = Core.formatTick(t);
+    }
+    el('line', { x1: m.left, x2: m.left + pw, y1: m.top + ph, y2: m.top + ph, class: 'plot-baseline' }, axes);
+    el('line', { x1: m.left, x2: m.left, y1: m.top, y2: m.top + ph, class: 'plot-baseline' }, axes);
+    el('text', { x: m.left + pw / 2, y: height - 6, 'text-anchor': 'middle', class: 'plot-label' }, axes)
+      .textContent = spec.xLabel;
+    el('text', {
+      x: 0, y: 0, 'text-anchor': 'middle', class: 'plot-label',
+      transform: `translate(14 ${m.top + ph / 2}) rotate(-90)`,
+    }, axes).textContent = spec.yLabel;
+
+    const pixels = points.map(([px, py]) => [sx(px), sy(py)]);
+    const d = [];
+    if (spec.mode === 'line') {
+      pixels.forEach(([px, py], k) => d.push(`${k ? 'L' : 'M'}${px.toFixed(1)} ${py.toFixed(1)}`));
+      el('path', { d: d.join(''), class: 'plot-line' }, svg);
+    } else {
+      // One path of zero-length round-capped segments draws all dots cheaply.
+      pixels.forEach(([px, py]) => d.push(`M${px.toFixed(1)} ${py.toFixed(1)}h0`));
+      el('path', { d: d.join(''), class: 'plot-dots' }, svg);
+    }
+
+    // Hover read-out of the nearest point.
+    const marker = el('circle', { r: 4.5, class: 'plot-marker', visibility: 'hidden' }, svg);
+    const tip = el('g', { class: 'plot-tip', visibility: 'hidden' }, svg);
+    const tipBox = el('rect', { rx: 4, height: 22 }, tip);
+    const tipText = el('text', { y: 15 }, tip);
+    const overlay = el('rect', {
+      x: m.left, y: m.top, width: pw, height: ph, class: 'plot-overlay',
+    }, svg);
+
+    // A line plot reads along x, so there the nearest point is the nearest in x.
+    function nearest(ev) {
+      const box = svg.getBoundingClientRect();
+      const mx = ((ev.clientX - box.left) / box.width) * width;
+      const my = ((ev.clientY - box.top) / box.height) * height;
+      let best = 0;
+      let bestDist = Infinity;
+      for (let k = 0; k < pixels.length; k++) {
+        const dx = pixels[k][0] - mx;
+        const dy = spec.mode === 'line' ? 0 : pixels[k][1] - my;
+        const dist = dx * dx + dy * dy;
+        if (dist < bestDist) { bestDist = dist; best = k; }
+      }
+      return best;
+    }
+
+    overlay.addEventListener('pointermove', (ev) => {
+      const best = nearest(ev);
+      const [px, py] = pixels[best];
+      marker.setAttribute('cx', px);
+      marker.setAttribute('cy', py);
+      marker.setAttribute('visibility', 'visible');
+      tipText.textContent = `${spec.xLabel}: ${Core.formatNumber(points[best][0])}  ${spec.yLabel}: ${Core.formatNumber(points[best][1])}`;
+      const tw = tipText.getComputedTextLength() + 16;
+      const tx = Math.min(Math.max(px - tw / 2, m.left), m.left + pw - tw);
+      const ty = py - 32 < m.top ? py + 10 : py - 32;
+      tipBox.setAttribute('width', tw);
+      tipText.setAttribute('x', 8);
+      tip.setAttribute('transform', `translate(${tx} ${ty})`);
+      tip.setAttribute('visibility', 'visible');
+    });
+    overlay.addEventListener('pointerleave', () => {
+      marker.setAttribute('visibility', 'hidden');
+      tip.setAttribute('visibility', 'hidden');
+    });
+    if (spec.onPick) overlay.addEventListener('click', (ev) => spec.onPick(points[nearest(ev)][2]));
+    return svg;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Heatmaps                                                           */
+  /* ------------------------------------------------------------------ */
+
+  // Display size limits of a heatmap, in CSS pixels.
+  const HEAT_MAX_WIDTH = 760;
+  const HEAT_MAX_HEIGHT = 520;
+  const HEAT_MAX_CELL = 24;
+  // Only used if the stylesheet with the --heat-* ramps is missing.
+  const FALLBACK_RAMP = ['#e0e0e0', '#303030'];
+
+  function div(cls, ...children) {
+    const node = document.createElement('div');
+    if (cls) node.className = cls;
+    node.append(...children);
+    return node;
+  }
+
+  /** Colour stops of a CSS custom property holding a comma separated hex list. */
+  function rampStops(property) {
+    const stops = getComputedStyle(document.documentElement).getPropertyValue(property)
+      .split(',').map((s) => s.trim()).filter((s) => /^#[0-9a-f]{6}$/i.test(s));
+    return stops.length >= 2 ? stops : FALLBACK_RAMP;
+  }
+
+  /**
+   * RGB lookup table of 257 colours evenly interpolated along the stops, the
+   * way a CSS linear-gradient of the same stops is drawn. 257 (not 256)
+   * entries put the centre of a diverging ramp exactly on entry 128.
+   */
+  function lookupTable(stops) {
+    const rgb = stops.map((s) => [1, 3, 5].map((k) => parseInt(s.slice(k, k + 2), 16)));
+    const lut = new Uint8ClampedArray(257 * 3);
+    for (let k = 0; k <= 256; k++) {
+      const pos = (k / 256) * (rgb.length - 1);
+      const i = Math.min(rgb.length - 2, Math.floor(pos));
+      for (let ch = 0; ch < 3; ch++) lut[k * 3 + ch] = rgb[i][ch] + (rgb[i + 1][ch] - rgb[i][ch]) * (pos - i);
+    }
+    return lut;
+  }
+
+  function scaleLegend(scale, label, hasMissing) {
+    const bar = div('heat-bar');
+    const ticks = div('heat-ticks');
+    const span = scale.hi - scale.lo;
+    for (const t of span > 0 ? Core.niceTicks(scale.lo, scale.hi, 4) : [scale.lo]) {
+      const pos = span > 0 ? (t - scale.lo) / span : 0.5;
+      const tick = document.createElement('span');
+      tick.textContent = Core.formatTick(t);
+      tick.style.left = `${pos * 100}%`;
+      // Labels near the ends align to the bar's edge instead of overhanging it.
+      tick.style.transform = `translateX(${pos < 0.1 ? 0 : pos > 0.9 ? -100 : -50}%)`;
+      ticks.append(tick);
+    }
+    const notes = div('heat-notes');
+    if (hasMissing) notes.append(div(null, div('heat-swatch'), 'no value'));
+    if (scale.clipped) {
+      notes.append(div(null, `Colours span the 1st–99th percentile; all values: ${Core.formatNumber(scale.min)} – ${Core.formatNumber(scale.max)}`));
+    }
+    return { legend: div('heat-legend', div('heat-scale', bar, ticks, div('heat-label', label)), notes), bar };
+  }
+
+  /**
+   * Draw a numeric matrix as a heatmap with a colour scale into `container`
+   * (replacing its content). Row 0 is at the top, as in the table view.
+   * Values beyond the scale take its end colours; null and non-finite cells
+   * stay transparent ("no value"). Hovering or focusing a cell shows its value.
+   * @param {HTMLElement} container
+   * @param {{matrix: Array<Array<number|null>>, rows: number, cols: number,
+   *          scale: object, label?: string, onPick?: function(number, number)}} spec
+   *          `scale` from MzqcCore.heatScale(); `onPick` gets the row and column of a
+   *          clicked cell, or of the focused cell on Enter
+   * @returns {HTMLElement} the heatmap element
+   */
+  function heatmap(container, spec) {
+    const { matrix, rows, cols, scale } = spec;
+    const label = spec.label || 'value';
+    // Square cells, as large as fit the limits; a long, thin matrix gets
+    // elongated cells so that it does not shrink to a line.
+    const cell = Math.min(HEAT_MAX_CELL, HEAT_MAX_WIDTH / cols, HEAT_MAX_HEIGHT / rows);
+    const width = Math.max(cols * cell, Math.min(cols * HEAT_MAX_CELL, 48));
+    const height = Math.max(rows * cell, Math.min(rows * HEAT_MAX_CELL, 48));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = cols;
+    canvas.height = rows;
+    canvas.tabIndex = 0;
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', `Heatmap of ${rows} × ${cols} cells, colour shows ${label} from ` +
+      `${Core.formatNumber(scale.lo)} to ${Core.formatNumber(scale.hi)}; arrow keys read single cells` +
+      (spec.onPick ? ', Enter selects one' : ''));
+    const cursor = div('heatmap-cursor');
+    const tipValue = document.createElement('strong');
+    const tipWhere = div('heatmap-where');
+    const tip = div('heatmap-tip', tipValue, tipWhere);
+    cursor.hidden = true;
+    tip.hidden = true;
+    const frame = div('heatmap-frame', canvas, cursor);
+    frame.style.maxWidth = `${width}px`;
+    frame.style.aspectRatio = `${width} / ${height}`;
+    const { legend, bar } = scaleLegend(scale, label, scale.missing > 0);
+    const block = div('heatmap', frame, legend, tip);
+
+    block._paint = () => {
+      const stops = rampStops(scale.diverging ? '--heat-div' : '--heat-seq');
+      const lut = lookupTable(stops);
+      const ctx = canvas.getContext('2d');
+      const image = ctx.createImageData(cols, rows);
+      const px = image.data;
+      const span = scale.hi - scale.lo;
+      for (let r = 0; r < rows; r++) {
+        const row = matrix[r];
+        for (let c = 0; c < row.length; c++) {
+          const v = row[c];
+          if (!Number.isFinite(v)) continue;
+          const t = span > 0 ? Math.min(1, Math.max(0, (v - scale.lo) / span)) : 0.5;
+          const k = Math.round(t * 256) * 3;
+          const o = (r * cols + c) * 4;
+          px[o] = lut[k];
+          px[o + 1] = lut[k + 1];
+          px[o + 2] = lut[k + 2];
+          px[o + 3] = 255;
+        }
+      }
+      ctx.putImageData(image, 0, 0);
+      bar.style.background = `linear-gradient(to right, ${stops.join(', ')})`;
+    };
+    block._paint();
+
+    let active = null; // [row, column] shown in the tooltip
+    function show(r, c, clientX, clientY) {
+      active = [r, c];
+      const v = matrix[r][c];
+      tipValue.textContent = typeof v === 'number' ? `${Core.formatNumber(v)} ${spec.label || ''}`.trim() : 'no value';
+      tipWhere.textContent = `row ${r}, column ${c}`;
+      cursor.style.left = `${((c + 0.5) / cols) * 100}%`;
+      cursor.style.top = `${((r + 0.5) / rows) * 100}%`;
+      cursor.style.width = `max(6px, ${100 / cols}%)`;
+      cursor.style.height = `max(6px, ${100 / rows}%)`;
+      cursor.hidden = false;
+      tip.hidden = false;
+      // Fixed position next to the point, flipped to stay inside the window.
+      let x = clientX + 14;
+      let y = clientY + 14;
+      if (x + tip.offsetWidth > window.innerWidth - 4) x = clientX - 14 - tip.offsetWidth;
+      if (y + tip.offsetHeight > window.innerHeight - 4) y = clientY - 14 - tip.offsetHeight;
+      tip.style.left = `${Math.max(4, x)}px`;
+      tip.style.top = `${Math.max(4, y)}px`;
+    }
+    function showCell(r, c) {
+      const box = canvas.getBoundingClientRect();
+      show(r, c, box.left + ((c + 1) / cols) * box.width, box.top + ((r + 1) / rows) * box.height);
+    }
+    function hide() {
+      cursor.hidden = true;
+      tip.hidden = true;
+    }
+    const clamp = (v, max) => Math.min(max, Math.max(0, v));
+    function cellAt(ev) {
+      const box = canvas.getBoundingClientRect();
+      return [clamp(Math.floor(((ev.clientY - box.top) / box.height) * rows), rows - 1),
+        clamp(Math.floor(((ev.clientX - box.left) / box.width) * cols), cols - 1)];
+    }
+
+    canvas.addEventListener('pointermove', (ev) => show(...cellAt(ev), ev.clientX, ev.clientY));
+    canvas.addEventListener('pointerleave', hide);
+    if (spec.onPick) canvas.addEventListener('click', (ev) => spec.onPick(...cellAt(ev)));
+    canvas.addEventListener('focus', () => showCell(...(active || [0, 0])));
+    canvas.addEventListener('blur', hide);
+    canvas.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && spec.onPick) {
+        spec.onPick(...(active || [0, 0]));
+        return;
+      }
+      const step = ev.shiftKey ? 10 : 1;
+      const move = { ArrowUp: [-step, 0], ArrowDown: [step, 0], ArrowLeft: [0, -step], ArrowRight: [0, step] }[ev.key];
+      if (!move) return;
+      ev.preventDefault();
+      const [r, c] = active || [0, 0];
+      showCell(clamp(r + move[0], rows - 1), clamp(c + move[1], cols - 1));
+    });
+
+    container.textContent = '';
+    container.append(block);
+    return block;
+  }
+
+  // Canvas pixels and legend gradients take the --heat-* colours when drawn;
+  // redraw them when the colour scheme switches between light and dark.
+  if (root.matchMedia) {
+    root.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      document.querySelectorAll('.heatmap').forEach((node) => node._paint && node._paint());
+    });
+  }
+
+  root.MzqcPlot = { render, heatmap };
+})(typeof self !== 'undefined' ? self : this);
+</script>
+  <script>
+/*
+ * mzqc-viewer.js — page logic of the mzQC viewer: file loading, the
+ * highlighted, collapsible readability=2 source view, and the report panel.
+ * Requires mzqc-core.js and mzqc-plot.js. Exposes `MzqcViewer` for tests.
+ */
+(function () {
+  'use strict';
+  const Core = window.MzqcCore;
+  const Plot = window.MzqcPlot;
+  const $ = (id) => document.getElementById(id);
+
+  // Containers with more children than this start collapsed, and their
+  // children are only built when first expanded.
+  const LAZY_LIMIT = 50;
+  // Table rows shown before "show all".
+  const ROW_LIMIT = 100;
+  // Above this many JSON nodes, "Expand all" asks first.
+  const EXPAND_ALL_CONFIRM = 40000;
+  // Narrowest a panel can be dragged with the splitter, in CSS pixels.
+  const PANEL_MIN_WIDTH = 280;
+  const OLS_URL = 'https://www.ebi.ac.uk/ols4/search?q=';
+
+  const state = {
+    name: '',
+    tree: null,        // readability=2 node tree
+    nodeCount: 0,
+    report: null,
+    lines: new Map(),  // JSON pointer -> rendered element (details or line div)
+    picked: [],        // source lines of the plot point or heatmap cell last clicked
+    split: 0.5,        // share of the wide layout given to the source panel
+  };
+
+  /* ------------------------------------------------------------------ */
+  /* DOM helper                                                         */
+  /* ------------------------------------------------------------------ */
+
+  /** h('div', {class: 'x', text: 'y', onclick: fn}, child, ...) */
+  function h(tag, attrs, ...children) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === 'text') node.textContent = v;
+      else if (k === 'class') node.className = v;
+      else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+      else node.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of children.flat()) {
+      if (c === undefined || c === null || c === false) continue;
+      node.append(c instanceof Node ? c : String(c));
+    }
+    return node;
+  }
+
+  const span = (cls, text) => h('span', { class: cls, text });
+  const pointer = (path, seg) => `${path}/${String(seg).replace(/~/g, '~0').replace(/\//g, '~1')}`;
+
+  /* ------------------------------------------------------------------ */
+  /* Source view                                                        */
+  /* ------------------------------------------------------------------ */
+
+  function countNodes(node) {
+    if (node.kind === 'object') return 1 + node.entries.reduce((s, e) => s + countNodes(e.value), 0);
+    if (node.kind === 'array') return 1 + node.items.reduce((s, c) => s + countNodes(c), 0);
+    return 1;
+  }
+
+  /** Leading part of a line: indentation and, for object members, the key. */
+  function linePrefix(ctx) {
+    const parts = [' '.repeat(ctx.depth * 4)];
+    if (ctx.key !== null) {
+      parts.push(span(`t-${Core.keyClass(ctx.key, ctx.insideValue)}`, JSON.stringify(ctx.key)));
+      parts.push(span('t-punct', ': '));
+    }
+    return parts;
+  }
+
+  function renderNode(node, ctx) {
+    const comma = ctx.last ? null : span('t-punct', ',');
+    if (node.kind !== 'object' && node.kind !== 'array') {
+      const cls = Core.valueClass(node, ctx.ownerKey);
+      const text = node.kind === 'string' ? JSON.stringify(node.value) : node.kind === 'number' ? node.raw : String(node.value);
+      const line = h('div', { class: 'ln', 'data-path': ctx.path }, linePrefix(ctx), span(`t-${cls}`, text), comma);
+      state.lines.set(ctx.path, line);
+      return line;
+    }
+
+    const isObject = node.kind === 'object';
+    const children = isObject ? node.entries : node.items;
+    const [open, close] = isObject ? ['{', '}'] : ['[', ']'];
+    if (children.length === 0) {
+      const line = h('div', { class: 'ln', 'data-path': ctx.path }, linePrefix(ctx), span('t-punct', open + close), comma);
+      state.lines.set(ctx.path, line);
+      return line;
+    }
+
+    const noun = isObject ? (children.length === 1 ? 'entry' : 'entries') : (children.length === 1 ? 'item' : 'items');
+    const fold = h('details', { class: 'fold', 'data-path': ctx.path, style: `--d:${ctx.depth}` },
+      h('summary', { class: 'ln' },
+        linePrefix(ctx),
+        span('t-punct', open),
+        h('span', { class: 'fold-hint' },
+          span('fold-count', ` ${children.length} ${noun} `), span('t-punct', close), comma && comma.cloneNode(true))),
+      h('div', { class: 'kids' }),
+      h('div', { class: 'ln' }, ' '.repeat(ctx.depth * 4), span('t-punct', close), comma));
+    fold._build = () => {
+      const kids = fold.querySelector(':scope > .kids');
+      const insideValue = ctx.insideValue || ctx.key === 'value';
+      const frag = document.createDocumentFragment();
+      children.forEach((child, k) => {
+        const key = isObject ? child.key : null;
+        frag.append(renderNode(isObject ? child.value : child, {
+          key,
+          ownerKey: isObject ? key : ctx.ownerKey,
+          depth: ctx.depth + 1,
+          last: k === children.length - 1,
+          path: pointer(ctx.path, isObject ? key : k),
+          insideValue,
+        }));
+      });
+      kids.append(frag);
+      fold._build = null;
+    };
+    fold.addEventListener('toggle', () => { if (fold.open && fold._build) fold._build(); });
+    if (children.length <= LAZY_LIMIT) {
+      fold.open = true;
+      fold._build();
+    }
+    state.lines.set(ctx.path, fold);
+    return fold;
+  }
+
+  function renderSource(tree) {
+    const code = $('source');
+    code.textContent = '';
+    state.lines.clear();
+    state.picked = [];
+    code.append(renderNode(tree, { key: null, ownerKey: null, depth: 0, last: true, path: '', insideValue: false }));
+    code.hidden = false;
+  }
+
+  function openFold(fold) {
+    if (fold._build) fold._build();
+    fold.open = true;
+  }
+
+  function expandAll() {
+    if (state.nodeCount > EXPAND_ALL_CONFIRM &&
+        !window.confirm(`This file has ${state.nodeCount.toLocaleString()} JSON elements; expanding all may be slow. Continue?`)) {
+      return;
+    }
+    let closed;
+    while ((closed = $('source').querySelectorAll('details.fold:not([open])')).length) {
+      closed.forEach(openFold);
+    }
+  }
+
+  function collapseAll() {
+    // Keep the document root and the mzQC object open, fold everything below.
+    $('source').querySelectorAll('details.fold').forEach((fold) => {
+      const depth = Number(fold.style.getPropertyValue('--d'));
+      fold.open = depth < 2;
+    });
+  }
+
+  /** Open every fold on the way to `path`; returns its element, if there is one. */
+  function openPath(path) {
+    const root = state.lines.get('');
+    if (root && root.tagName === 'DETAILS') openFold(root);
+    let prefix = '';
+    for (const seg of path.split('/').slice(1)) {
+      prefix += `/${seg}`;
+      const node = state.lines.get(prefix);
+      if (!node) break;
+      if (node.tagName === 'DETAILS') openFold(node);
+    }
+    return state.lines.get(path);
+  }
+
+  function scrollToLine(target) {
+    showTab('source');
+    setPanelShown('source', true);
+    const line = target.tagName === 'DETAILS' ? target.querySelector(':scope > summary') : target;
+    line.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+
+  /** Open every fold on the way to `path`, then scroll to and flash it. */
+  function revealPath(path) {
+    const target = openPath(path);
+    if (!target) return;
+    scrollToLine(target);
+    target.classList.remove('flash');
+    void target.offsetWidth; // restart the animation
+    target.classList.add('flash');
+  }
+
+  /**
+   * Mark the source lines of the values behind a plot point or heatmap cell
+   * clicked in the report, until the next click, and scroll to the first.
+   */
+  function pickValues(paths) {
+    state.picked.forEach((line) => line.classList.remove('picked'));
+    state.picked = paths.map(openPath).filter(Boolean);
+    state.picked.forEach((line) => line.classList.add('picked'));
+    if (state.picked.length) scrollToLine(state.picked[0]);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Report view                                                        */
+  /* ------------------------------------------------------------------ */
+
+  const fmt = (v) => (typeof v === 'number' ? Core.formatNumber(v) : v === null ? 'null' : String(v));
+
+  function sourceButton(path) {
+    return h('button', {
+      class: 'link-btn source-link', type: 'button', title: 'Show in source', 'data-path': path,
+      onclick: () => revealPath(path),
+    }, '{ } source');
+  }
+
+  function accessionChip(accession) {
+    if (!accession) return null;
+    return h('a', {
+      class: 'chip', href: OLS_URL + encodeURIComponent(accession), target: '_blank', rel: 'noopener',
+      title: 'Look up the term in the EBI Ontology Lookup Service',
+    }, accession);
+  }
+
+  function safeLink(url, text) {
+    if (typeof url === 'string' && /^(https?|ftp):\/\//i.test(url)) {
+      return h('a', { href: url, target: '_blank', rel: 'noopener', text: text || url });
+    }
+    return document.createTextNode(text || url || '');
+  }
+
+  function dataTable(headers, rows, numericCols) {
+    const table = h('table', { class: 'data' });
+    if (headers) {
+      table.append(h('thead', {}, h('tr', {}, headers.map((name, c) => h('th', { class: numericCols && numericCols[c] ? 'num' : null, text: name })))));
+    }
+    const body = h('tbody');
+    const addRows = (from, to) => {
+      const frag = document.createDocumentFragment();
+      for (let r = from; r < to; r++) {
+        frag.append(h('tr', {}, rows[r].map((v, c) => h('td', {
+          class: typeof v === 'number' || (numericCols && numericCols[c]) ? 'num' : null,
+          text: v === undefined ? '' : fmt(v),
+        }))));
+      }
+      body.append(frag);
+    };
+    addRows(0, Math.min(rows.length, ROW_LIMIT));
+    table.append(body);
+    if (rows.length <= ROW_LIMIT) return h('div', { class: 'table-wrap' }, table);
+    const more = h('button', {
+      class: 'link-btn', type: 'button',
+      onclick: () => { addRows(ROW_LIMIT, rows.length); more.remove(); },
+    }, `Show all ${rows.length.toLocaleString()} rows`);
+    return h('div', { class: 'table-wrap' }, table, more);
+  }
+
+  function plotBlock(columns, initial, onPick) {
+    // columns: [{name, values}] numeric columns of equal length;
+    // onPick(index, xName, yName), if given, is called for a clicked point
+    const block = h('div', { class: 'plot-block' });
+    const area = h('div', { class: 'plot-area' });
+    const select = (label, value) => h('label', {}, `${label} `,
+      h('select', {}, columns.map((c) => h('option', { value: c.name, selected: c.name === value }, c.name))));
+    const xSel = select('x', initial.x);
+    const ySel = select('y', initial.y);
+    const modeSel = h('label', {}, 'style ', h('select', {},
+      ['line', 'scatter'].map((m) => h('option', { value: m, selected: m === initial.mode }, m))));
+    const draw = () => {
+      const byName = (n) => columns.find((c) => c.name === n).values;
+      const xName = xSel.querySelector('select').value;
+      const yName = ySel.querySelector('select').value;
+      Plot.render(area, {
+        x: byName(xName), y: byName(yName), xLabel: xName, yLabel: yName,
+        mode: modeSel.querySelector('select').value,
+        onPick: onPick && ((k) => onPick(k, xName, yName)),
+      });
+    };
+    const controls = h('div', { class: 'plot-controls' }, columns.length > 2 || initial.x !== 'index' ? [xSel, ySel] : [], modeSel);
+    controls.addEventListener('change', draw);
+    block.append(controls, area);
+    draw();
+    return block;
+  }
+
+  /** A fold whose content is built when it is first opened. */
+  function lazyFold(summary, build, open) {
+    const fold = h('details', { class: 'table-fold' }, h('summary', {}, summary));
+    const fill = () => { if (fold.childElementCount === 1) fold.append(build()); };
+    fold.addEventListener('toggle', () => { if (fold.open) fill(); });
+    if (open) {
+      fill();
+      fold.open = true;
+    }
+    return fold;
+  }
+
+  function heatmapBlock(matrix, shape, unit, onPick) {
+    const area = h('div', { class: 'plot-area' });
+    const robust = Core.heatScale(matrix, true);
+    const draw = (scale) => Plot.heatmap(area, { matrix, rows: shape.rows, cols: shape.cols, scale, label: unit, onPick });
+    let controls = null;
+    if (robust.clipped) {
+      const select = h('select', {},
+        h('option', { value: 'robust' }, '1st–99th percentile'),
+        h('option', { value: 'full' }, 'min – max'));
+      select.addEventListener('change', () => draw(select.value === 'robust' ? robust : Core.heatScale(matrix, false)));
+      controls = h('div', { class: 'plot-controls' }, h('label', {}, 'colour range ', select));
+    }
+    draw(robust);
+    return h('div', { class: 'plot-block' }, controls, area);
+  }
+
+  function renderValue(metric) {
+    const { value, shape, unit } = metric;
+    const unitSpan = unit ? span('unit', unit) : null;
+    // JSON pointer of an element inside the value, e.g. at(column, row)
+    const at = (...segments) => segments.reduce((path, seg) => pointer(path, seg), pointer(metric.path, 'value'));
+    switch (shape.type) {
+      case 'empty':
+        return h('div', { class: 'metric-value muted' }, 'no value');
+      case 'scalar':
+        return h('div', { class: 'metric-value' },
+          span(typeof value === 'number' ? 'big-num' : 'big-text', fmt(value)), unitSpan);
+      case 'range':
+        return h('div', { class: 'metric-value' },
+          span('big-num', fmt(value[0])), span('range-dash', ' – '), span('big-num', fmt(value[1])), unitSpan);
+      case 'vector': {
+        const parts = [];
+        if (value.length <= 12) {
+          parts.push(h('div', { class: 'metric-value chips' }, value.map((v) => span('value-chip', fmt(v))), unitSpan));
+        }
+        if (shape.plottable) {
+          parts.push(plotBlock(
+            [{ name: 'index', values: value.map((_, k) => k) }, { name: unit || 'value', values: value }],
+            { x: 'index', y: unit || 'value', mode: 'line' },
+            (k) => pickValues([at(k)])));
+        }
+        if (value.length > 12) {
+          parts.push(h('details', { class: 'table-fold' }, h('summary', {}, `Values (${value.length.toLocaleString()})`),
+            dataTable(['#', unit || 'value'], value.map((v, k) => [k, v]))));
+        }
+        return h('div', {}, parts);
+      }
+      case 'table': {
+        const names = shape.columns.map((c) => c.name);
+        const rows = [];
+        for (let r = 0; r < shape.rows; r++) rows.push(names.map((n) => value[n][r]));
+        const table = dataTable(names, rows, shape.columns.map((c) => c.numeric));
+        const caption = `Table (${shape.rows.toLocaleString()} rows × ${names.length} columns)`;
+        if (!shape.plottable) return h('div', {}, h('div', { class: 'caption' }, caption, unitSpan), table);
+        const numeric = shape.columns.filter((c) => c.numeric).map((c) => ({ name: c.name, values: value[c.name] }));
+        // A point stands for a table row: mark the row's value in every column, the plotted y value first.
+        const pickRow = (k, x, y) => pickValues([y, x, ...names.filter((n) => n !== x && n !== y)].map((n) => at(n, k)));
+        return h('div', {},
+          plotBlock(numeric, shape.plot, pickRow),
+          h('details', { class: 'table-fold', open: shape.rows <= 20 }, h('summary', {}, caption), table));
+      }
+      case 'matrix': {
+        const caption = `Matrix (${shape.rows.toLocaleString()} rows × ${shape.cols.toLocaleString()} columns)`;
+        if (!shape.numeric) return h('div', {}, h('div', { class: 'caption' }, caption, unitSpan), dataTable(null, value));
+        return h('div', {}, heatmapBlock(value, shape, unit, (r, c) => pickValues([at(r, c)])),
+          lazyFold(caption, () => dataTable(null, value), shape.rows <= 20));
+      }
+      case 'record':
+        return h('dl', { class: 'record' }, Object.entries(value).flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: fmt(v) })]));
+      default: {
+        let text = JSON.stringify(value, null, 2);
+        if (text.length > 4000) text = `${text.slice(0, 4000)}\n…`;
+        return h('pre', { class: 'json-block', text });
+      }
+    }
+  }
+
+  function renderMetric(metric) {
+    return h('article', { class: 'metric', 'data-path': metric.path },
+      h('header', { class: 'metric-head' },
+        h('h4', { text: metric.name }), accessionChip(metric.accession), sourceButton(metric.path)),
+      metric.description ? h('p', { class: 'muted description', text: metric.description }) : null,
+      renderValue(metric));
+  }
+
+  function renderQuality(q) {
+    const files = q.inputFiles.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'data files' },
+      h('thead', {}, h('tr', {}, ['Input file', 'Format', 'Properties'].map((t) => h('th', { text: t })))),
+      h('tbody', {}, q.inputFiles.map((f) => h('tr', {},
+        h('td', {}, h('div', { class: 'file-title', text: f.name || '' }), h('div', { class: 'muted small' }, safeLink(f.location))),
+        h('td', { text: (f.fileFormat && (f.fileFormat.name || f.fileFormat.accession)) || '' }),
+        h('td', {}, (f.fileProperties || []).map((p) => h('div', { class: 'small' },
+          span('muted', `${p.name || p.accession}: `), fmt(p.value === undefined ? '' : p.value)))))))))
+      : null;
+    const software = q.analysisSoftware.length ? h('ul', { class: 'software' }, q.analysisSoftware.map((s) => h('li', {},
+      h('strong', { text: s.name || s.accession }), s.version ? ` ${s.version}` : '', ' ',
+      accessionChip(s.accession), s.uri ? [' ', safeLink(s.uri)] : null))) : null;
+
+    return h('section', { class: 'quality', id: `q-${q.kind}-${q.index}` },
+      h('header', { class: 'quality-head' },
+        span(`badge badge-${q.kind}`, q.kind === 'run' ? 'run' : 'set'),
+        h('h3', { text: q.label }), sourceButton(q.path)),
+      files,
+      software ? h('div', { class: 'software-wrap' }, span('muted small', 'Analysis software'), software) : null,
+      q.metrics.length ? q.metrics.map(renderMetric) : h('p', { class: 'muted', text: 'No quality metrics.' }));
+  }
+
+  function renderReport(report) {
+    const panel = $('report');
+    panel.textContent = '';
+    if (!report.ok) {
+      panel.append(h('p', { class: 'muted', text: 'No report: the document is not an mzQC file.' }));
+      return;
+    }
+    const { meta } = report;
+    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    const runs = report.qualities.filter((q) => q.kind === 'run').length;
+    const sets = report.qualities.length - runs;
+    const facts = [
+      ['mzQC version', meta.version],
+      ['Created', meta.creationDate],
+      ['Contact', meta.contactName],
+      ['Contact address', meta.contactAddress],
+      ['Content', `${plural(runs, 'run')}, ${plural(sets, 'set')}, ${plural(report.metricCount, 'metric')}`],
+    ].filter(([, v]) => v);
+
+    const toc = report.qualities.length > 1 ? h('nav', { class: 'toc' }, span('muted small', 'Jump to'),
+      report.qualities.map((q) => h('a', { href: `#q-${q.kind}-${q.index}`, text: q.label }))) : null;
+
+    panel.append(
+      h('header', { class: 'report-head' },
+        h('h2', { text: state.name || 'mzQC report' }),
+        meta.description ? h('p', { class: 'description', text: meta.description }) : null,
+        h('dl', { class: 'facts' }, facts.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])),
+        report.controlledVocabularies.length ? h('div', { class: 'cvs' }, span('muted small', 'Controlled vocabularies'),
+          h('ul', {}, report.controlledVocabularies.map((cv) => h('li', {},
+            safeLink(cv.uri, cv.name || cv.uri), cv.version ? span('muted', ` ${cv.version}`) : null)))) : null,
+        toc),
+      ...report.qualities.map(renderQuality));
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Loading                                                            */
+  /* ------------------------------------------------------------------ */
+
+  function showMessages(items) {
+    const box = $('messages');
+    box.textContent = '';
+    for (const { level, text, detail } of items) {
+      box.append(h('div', { class: `msg msg-${level}`, role: level === 'error' ? 'alert' : null },
+        h('div', { text }), detail ? h('pre', { text: detail }) : null));
+    }
+  }
+
+  function errorSnippet(text, err) {
+    const lines = text.split('\n');
+    const from = Math.max(0, err.line - 3);
+    const to = Math.min(lines.length, err.line + 1);
+    const out = [];
+    for (let k = from; k < to; k++) {
+      out.push(`${String(k + 1).padStart(5)} | ${lines[k].slice(0, 200)}`);
+      if (k + 1 === err.line) out.push(`${' '.repeat(8 + Math.min(err.column - 1, 200))}^`);
+    }
+    return out.join('\n');
+  }
+
+  function loadText(text, name) {
+    state.name = name || '';
+    $('file-name').textContent = state.name;
+    document.title = state.name ? `${state.name} · mzQC Viewer` : 'mzQC Viewer';
+    $('empty-state').hidden = true;
+    let parsed;
+    try {
+      parsed = Core.parse(text);
+    } catch (err) {
+      state.tree = null;
+      $('source').hidden = true;
+      $('report').textContent = '';
+      document.body.classList.remove('has-doc');
+      const detail = err instanceof Core.ParseError ? errorSnippet(text, err) : null;
+      showMessages([{ level: 'error', text: `Could not read the file as JSON: ${err.message}`, detail }]);
+      return false;
+    }
+    state.tree = Core.readability2(parsed.root);
+    state.nodeCount = countNodes(state.tree);
+    state.report = Core.buildReport(Core.toPlain(state.tree));
+    showMessages(parsed.warnings.concat(state.report.warnings).map((w) => ({ level: 'warn', text: w })));
+    renderSource(state.tree);
+    renderReport(state.report);
+    document.body.classList.add('has-doc');
+    return true;
+  }
+
+  async function loadFile(file) {
+    try {
+      loadText(await file.text(), file.name);
+    } catch (err) {
+      showMessages([{ level: 'error', text: `Could not open ${file.name}: ${err.message}` }]);
+    }
+  }
+
+  async function loadUrl(url) {
+    const name = decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || url);
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      loadText(await resp.text(), name);
+    } catch (err) {
+      $('empty-state').hidden = false;
+      showMessages([{ level: 'error', text: `Could not load ${url}: ${err.message}` }]);
+    }
+  }
+
+  function download() {
+    if (!state.tree) return;
+    const blob = new Blob([`${Core.serialize(state.tree)}\n`], { type: 'application/json' });
+    const a = h('a', { href: URL.createObjectURL(blob), download: state.name || 'document.mzQC' });
+    document.body.append(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Layout                                                             */
+  /* ------------------------------------------------------------------ */
+
+  function showTab(tab) {
+    $('main').dataset.tab = tab;
+    document.querySelectorAll('#tabs [role=tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+  }
+
+  /** Show or hide a panel of the wide layout ('source' or 'report'). */
+  function setPanelShown(panel, shown) {
+    const main = $('main');
+    main.classList.toggle(`no-${panel}`, !shown);
+    for (const [name, other] of [['source', 'report'], ['report', 'source']]) {
+      const button = $(`toggle-${name}`);
+      button.setAttribute('aria-pressed', String(!main.classList.contains(`no-${name}`)));
+      // Hiding both would leave an empty page, so the last shown panel stays.
+      button.disabled = main.classList.contains(`no-${other}`);
+    }
+  }
+
+  /** Give the source panel `share` (0..1) of the wide layout, the report the rest. */
+  function setSplit(share) {
+    const main = $('main');
+    const width = main.clientWidth - $('splitter').offsetWidth;
+    const min = Math.min(0.5, PANEL_MIN_WIDTH / Math.max(width, 1));
+    state.split = Math.min(1 - min, Math.max(min, share));
+    main.style.setProperty('--source-fr', `${state.split * 100}fr`);
+    main.style.setProperty('--report-fr', `${(1 - state.split) * 100}fr`);
+    const percent = Math.round(state.split * 100);
+    $('splitter').setAttribute('aria-valuenow', String(percent));
+    $('splitter').setAttribute('aria-valuetext', `Source ${percent} %, Report-Style ${100 - percent} %`);
+  }
+
+  function initSplitter() {
+    const bar = $('splitter');
+    bar.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      bar.focus();
+      bar.setPointerCapture(ev.pointerId);
+      document.body.classList.add('resizing');
+      const box = $('main').getBoundingClientRect();
+      const move = (e) => setSplit((e.clientX - box.left - bar.offsetWidth / 2) / (box.width - bar.offsetWidth));
+      const end = () => {
+        document.body.classList.remove('resizing');
+        bar.removeEventListener('pointermove', move);
+        bar.removeEventListener('pointerup', end);
+        bar.removeEventListener('pointercancel', end);
+      };
+      bar.addEventListener('pointermove', move);
+      bar.addEventListener('pointerup', end);
+      bar.addEventListener('pointercancel', end);
+    });
+    bar.addEventListener('dblclick', () => setSplit(0.5));
+    bar.addEventListener('keydown', (ev) => {
+      const step = ev.shiftKey ? 0.1 : 0.02;
+      const target = { ArrowLeft: state.split - step, ArrowRight: state.split + step, Home: 0, End: 1, Enter: 0.5 }[ev.key];
+      if (target === undefined) return;
+      ev.preventDefault();
+      setSplit(target);
+    });
+  }
+
+  function init() {
+    $('file-input').addEventListener('change', (ev) => {
+      if (ev.target.files[0]) loadFile(ev.target.files[0]);
+      ev.target.value = '';
+    });
+    $('expand-all').addEventListener('click', expandAll);
+    $('collapse-all').addEventListener('click', collapseAll);
+    $('download').addEventListener('click', download);
+    for (const panel of ['source', 'report']) {
+      $(`toggle-${panel}`).addEventListener('click', () => setPanelShown(panel, $('main').classList.contains(`no-${panel}`)));
+    }
+    initSplitter();
+    document.querySelectorAll('#tabs [role=tab]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+    showTab('source');
+
+    // Drag and drop anywhere on the page.
+    let depth = 0;
+    window.addEventListener('dragenter', (ev) => { ev.preventDefault(); depth++; document.body.classList.add('dragging'); });
+    window.addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; document.body.classList.remove('dragging'); } });
+    window.addEventListener('dragover', (ev) => ev.preventDefault());
+    window.addEventListener('drop', (ev) => {
+      ev.preventDefault();
+      depth = 0;
+      document.body.classList.remove('dragging');
+      const file = ev.dataTransfer && ev.dataTransfer.files[0];
+      if (file) loadFile(file);
+    });
+
+    const url = new URLSearchParams(window.location.search).get('url');
+    if (url) loadUrl(url);
+  }
+
+  window.MzqcViewer = {
+    loadText, loadUrl, expandAll, collapseAll, revealPath, showTab, setPanelShown, setSplit,
+    serialize: () => (state.tree ? Core.serialize(state.tree) : ''),
+    state,
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>
+</body>
+</html>
